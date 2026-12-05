@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VideoBridge AI — Video Description Verification Platform</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- HEADER -->
+      <header class="top-header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-name">VideoBridge AI</span>
+        </div>
+        <nav class="nav-tabs">
+          <button id="navDashboardBtn" class="nav-btn active" type="button">Dashboard</button>
+          <button id="navSettingsBtn" class="nav-btn" type="button">Settings</button>
+        </nav>
+      </header>
+
+      <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
+
+      <!-- SETTINGS VIEW -->
+      <section id="settingsView" class="panel hidden">
+        <h2>Platform &amp; AI Settings</h2>
+        <div class="grid-3">
+          <div class="field">
+            <label for="publicBaseUrlInput">Public HTTPS Domain (optional override, e.g. https://mydomain.com)</label>
+            <input id="publicBaseUrlInput" type="url" placeholder="https://your-public-domain.com" />
+          </div>
+          <div class="field">
+            <label for="ttlMinutesInput">Session Expiry (Minutes)</label>
+            <input id="ttlMinutesInput" type="number" min="1" max="1440" value="60" />
+          </div>
+          <div class="field">
+            <label for="openaiModelSelect">OpenAI Vision Model (Optional)</label>
+            <select id="openaiModelSelect">
+              <option value="gpt-4o-mini" selected>gpt-4o-mini</option>
+              <option value="gpt-4o">gpt-4o</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="openaiKeyInput">OpenAI API Key (Optional — kept in memory, never saved to disk)</label>
+            <input id="openaiKeyInput" type="password" placeholder="sk-..." autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="framesPerClipInput">Frames Extracted Per Clip</label>
+            <input id="framesPerClipInput" type="number" min="3" max="8" value="4" />
+          </div>
+        </div>
+      </section>
+
+      <!-- DASHBOARD VIEW -->
+      <main id="dashboardView" class="dashboard-stack">
+        <!-- MAIN SECTION: URL + PLAYER + SHAREABLE LINK -->
+        <section class="panel">
+          <div class="url-row">
+            <input
+              id="videoUrlInput"
+              type="url"
+              placeholder="Paste remote MP4 or signed URL (Alibaba Cloud OSS, AWS S3, HTTP/HTTPS)..."
+              spellcheck="false"
+            />
+            <button id="loadVideoBtn" class="btn btn-primary" type="button">Load Video</button>
+          </div>
+
+          <div class="player-wrap">
+            <video id="videoPlayer" controls preload="metadata" crossorigin="anonymous"></video>
+          </div>
+
+          <div class="player-toolbar">
+            <div class="btn-group">
+              <button id="prevFrameBtn" class="btn btn-secondary" disabled>&larr; Prev Frame</button>
+              <button id="nextFrameBtn" class="btn btn-secondary" disabled>Next Frame &rarr;</button>
+              <select id="speedSelect">
+                <option value="0.25">0.25x</option>
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+              </select>
+              <span id="timeDisplay" class="mono-pill">00:00:00.000 / 00:00:00.000</span>
+            </div>
+
+            <div class="btn-group">
+              <button id="copyStreamUrlBtn" class="btn btn-secondary" disabled>Copy Streaming URL</button>
+              <button id="copyChatGptBtn" class="btn btn-success" disabled>COPY LINK FOR CHATGPT</button>
+              <button id="revokeSessionBtn" class="btn btn-danger" disabled>Revoke Session</button>
+            </div>
+          </div>
+
+          <div id="shareUrlBox" class="share-box hidden">
+            <span class="muted">Active Session URL (right-click player &rarr; Copy Video Address uses this secure URL):</span>
+            <code id="shareUrlText"></code>
+          </div>
+        </section>
+
+        <!-- STATUS SECTION -->
+        <section class="panel status-grid">
+          <div class="stat-card">
+            <span class="stat-label">Video Connection</span>
+            <strong id="statConn">Idle</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Streaming Status</span>
+            <strong id="statStream">Not Started</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">HTTP Response</span>
+            <strong id="statHttp">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Range Support</span>
+            <strong id="statRange">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Session Expiry</span>
+            <strong id="statExpiry">-</strong>
+          </div>
+        </section>
+
+        <!-- ANALYSIS & VERIFICATION SECTION -->
+        <section class="panel">
+          <div class="section-head">
+            <h2>Clip Description Verification Engine</h2>
+            <span class="muted">Supports 63+ clips in controlled batches. Video frames are always treated as ground truth.</span>
+          </div>
+
+          <div class="field">
+            <label for="clipsInput">Paste Clip Descriptions (LABOUR format or JSON array)</label>
+            <textarea
+              id="clipsInput"
+              rows="5"
+              placeholder="Clip 2 00:01 - 00:04&#10;Left hand: ... Right hand: ... Scene: ...&#10;Clip 7 00:31 - 00:33 ..."
+            ></textarea>
+          </div>
+
+          <div class="btn-group" style="margin-top: 12px;">
+            <button id="loadClipsBtn" class="btn btn-secondary" disabled>Load Clips</button>
+            <button id="verifyAllBtn" class="btn btn-primary" disabled>VERIFY ALL CLIPS</button>
+            <button id="verifySelectedBtn" class="btn btn-accent" disabled>Verify Selected</button>
+            <button id="pauseResumeBtn" class="btn btn-secondary" disabled>Pause</button>
+            <button id="retryFailedBtn" class="btn btn-secondary" disabled>Retry Failed</button>
+          </div>
+
+          <div id="batchProgressBar" class="progress-wrap hidden">
+            <div class="progress-info">
+              <span id="batchProgressText">0 / 0 clips processed</span>
+              <span id="batchStatusBadge" class="badge">idle</span>
+            </div>
+            <div class="progress-track">
+              <div id="batchProgressFill" class="progress-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <!-- EXPORT BAR -->
+          <div id="exportBar" class="export-bar hidden">
+            <span class="muted">Export Results &amp; Evidence:</span>
+            <div class="btn-group">
+              <button id="exportCsvBtn" class="btn btn-secondary" type="button">Export CSV</button>
+              <button id="exportJsonBtn" class="btn btn-secondary" type="button">Export JSON</button>
+              <button id="exportXlsxBtn" class="btn btn-secondary" type="button">Export Excel</button>
+              <button id="exportPdfBtn" class="btn btn-secondary" type="button">Export PDF Report</button>
+              <button id="exportChatGptPkgBtn" class="btn btn-success" type="button">Export for ChatGPT (ZIP)</button>
+            </div>
+          </div>
+
+          <!-- VERIFICATION DASHBOARD & SIDE-BY-SIDE COMPARISON -->
+          <div id="clipsContainer" class="clips-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

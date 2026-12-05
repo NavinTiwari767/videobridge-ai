@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+temp_jobs/
+.pytest_cache/
+*.zip
+.env

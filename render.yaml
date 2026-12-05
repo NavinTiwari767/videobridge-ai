@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: videobridge-ai
+    runtime: docker
+    plan: free
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 8000
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: SESSION_TTL_MINUTES
+        value: 60
