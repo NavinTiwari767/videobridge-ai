@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any
 
-from backend.verifier import extract_clip_frames, verify_clip_with_openai
+from backend.verifier import (
+    extract_clip_frames,
+    verify_clip_with_gemini,
+    verify_clip_with_openai,
+)
 
 
 class BatchVerificationManager:
@@ -123,6 +128,21 @@ class BatchVerificationManager:
                     clip=clip,
                     frame_paths=frame_inputs,
                     model=model,
+                )
+                entry["verification"] = result.model_dump()
+            elif os.environ.get("GEMINI_API_KEY", "").strip():
+                entry["status"] = "verifying"
+                self._save_state(session_id)
+                frame_inputs = [
+                    (clip_dir / f["filename"], f["timestamp"])
+                    for f in extracted["frames"]
+                ]
+                gemini_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+                result = await verify_clip_with_gemini(
+                    api_key=os.environ["GEMINI_API_KEY"],
+                    clip=clip,
+                    frame_paths=frame_inputs,
+                    model=gemini_model,
                 )
                 entry["verification"] = result.model_dump()
 

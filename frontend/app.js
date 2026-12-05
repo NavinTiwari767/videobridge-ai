@@ -49,6 +49,7 @@ const exportJsonBtn = document.getElementById("exportJsonBtn");
 const exportXlsxBtn = document.getElementById("exportXlsxBtn");
 const exportPdfBtn = document.getElementById("exportPdfBtn");
 const exportChatGptPkgBtn = document.getElementById("exportChatGptPkgBtn");
+const exportSheetsBtn = document.getElementById("exportSheetsBtn");
 
 let activeSessionId = null;
 let activeShareUrl = "";
@@ -469,4 +470,27 @@ exportChatGptPkgBtn.addEventListener("click", async () => {
   a.download = `videobridge_chatgpt_${activeSessionId.slice(0, 8)}.zip`;
   a.click();
   URL.revokeObjectURL(url);
+});
+
+exportSheetsBtn.addEventListener("click", async () => {
+  if (!activeSessionId) return;
+  const selected = Array.from(clipsContainer.querySelectorAll(".clip-cb:checked")).map((cb) => cb.value);
+  const res = await fetch(`/api/sessions/${activeSessionId}/export-sheets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clipIds: selected }),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    setBanner(err.detail || "Run VERIFY ALL CLIPS first to generate frames.", "error");
+    return;
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `qa_sheets_${activeSessionId.slice(0, 8)}.zip`;
+  a.click();
+  URL.revokeObjectURL(url);
+  setBanner("Downloaded combined QA sheets + prompt ZIP! Upload sheets to Gemini or ChatGPT.", "success");
 });

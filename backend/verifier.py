@@ -291,3 +291,77 @@ async def verify_clip_with_openai(
     raw_json = res.json()["choices"][0]["message"]["content"]
     parsed = json.loads(raw_json)
     return ClipVerificationResult.model_validate(parsed)
+
+
+async def verify_clip_with_gemini(
+    api_key: str,
+    clip: dict[str, Any],
+    frame_paths: list[tuple[Path, str]],
+    model: str = "gemini-3.5-flash-lite",
+) -> ClipVerificationResult:
+    """Send timestamped clip frames + original description to Gemini Vision API."""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        raise ValueError("Gemini API key is required.")
+    if not frame_paths:
+        raise ValueError("No extracted frames available for verification.")
+
+    prompt_payload = {
+        "instruction": (
+            "You are an expert Video Description Verification AI. "
+            "Treat the attached video frames as the ONLY ground truth. "
+            "Verify Left Hand, Right Hand, Camera Motion, and Scene independently. "
+            "Each field status MUST be one of: CORRECT, PARTIALLY CORRECT, INCORRECT, NOT VISIBLE, CANNOT DETERMINE. "
+            "Confidence must be an integer 0-100 reflecting visual evidence only. "
+            "Return ONLY valid JSON matching required_json_keys."
+        ),
+        "clip_id": str(clip["clip_id"]),
+        "start_ts": clip["start_ts"],
+        "end_ts": clip["end_ts"],
+        "original_description": {
+            "left_hand": clip.get("left_hand", ""),
+            "right_hand": clip.get("right_hand", ""),
+            "hand_selection": clip.get("hand_selection", ""),
+            "camera_motion": clip.get("camera_motion", ""),
+            "scene": clip.get("scene", ""),
+        },
+        "required_json_keys": {
+            "clip_id": "string",
+            "start_ts": "string",
+            "end_ts": "string",
+            "left_hand": {"status": "label", "confidence": 90, "original": "str", "corrected": "str", "evidence_notes": "str"},
+            "right_hand": {"status": "label", "confidence": 90, "original": "str", "corrected": "str", "evidence_notes": "str"},
+            "camera_motion": {"status": "label", "confidence": 90, "original": "str", "corrected": "str", "evidence_notes": "str"},
+            "scene": {"status": "label", "confidence": 90, "original": "str", "corrected": "str", "evidence_notes": "str"},
+            "objects_verified": ["list of visible objects"],
+            "overall_status": "label",
+            "overall_confidence": 90,
+            "corrected_description": "Chronological English description of active hands only",
+            "evidence_notes": "Brief visual summary",
+        },
+    }
+
+    parts: list[dict[str, Any]] = [{"text": json.dumps(prompt_payload, indent=2)}]
+    for path, ts_label in frame_paths[:8]:
+        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+        parts.append({"text": f"Frame timestamp: {ts_label}"})
+        parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={clean_key}"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+        res = await client.post(
+            url,
+            headers={"Content-Type": "application/json"},
+            json={
+                "contents": [{"parts": parts}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            },
+        )
+
+    if res.status_code >= 400:
+        raise RuntimeError(f"Gemini API error ({res.status_code}): {res.text[:300]}")
+
+    raw_json = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+    parsed = json.loads(raw_json)
+    return ClipVerificationResult.model_validate(parsed)

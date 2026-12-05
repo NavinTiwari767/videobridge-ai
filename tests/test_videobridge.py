@@ -233,3 +233,10 @@ def test_clip_extraction_and_all_exports(sample_server, monkeypatch):
         assert "verification_results.json" in names
         assert "chatgpt_verification_prompt.txt" in names
         assert any(n.startswith("clips/clip_2/frames/") for n in names)
+
+    r_sheets = client.post(f"/api/sessions/{sid}/export-sheets", json={"clipIds": ["2"]})
+    assert r_sheets.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r_sheets.content)) as zf:
+        names = set(zf.namelist())
+        assert "sheets/sheet_1.jpg" in names
+        assert "qa_prompt_for_gemini_chatgpt.txt" in names

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from backend.batch import BatchVerificationManager
 from backend.exporter import (
     export_chatgpt_package_zip,
+    export_combined_sheets_zip,
     export_csv_bytes,
     export_excel_bytes,
     export_json_bytes,
@@ -340,6 +341,26 @@ async def export_chatgpt_bundle(session_id: str, payload: ChatGPTExportRequest):
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="chatgpt_package_{session_id[:8]}.zip"'},
     )
+
+
+@app.post("/api/sessions/{session_id}/export-sheets")
+async def export_combined_sheets(session_id: str, payload: ChatGPTExportRequest):
+    state = batch_manager.get_state(session_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="No clip data found.")
+    try:
+        zip_bytes = export_combined_sheets_zip(
+            state=state,
+            jobs_root=JOBS_DIR,
+            selected_clip_ids=payload.clipIds or None,
+        )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="qa_sheets_{session_id[:8]}.zip"'},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/extract")

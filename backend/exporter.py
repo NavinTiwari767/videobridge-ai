@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from reportlab.lib import colors
@@ -187,5 +189,91 @@ def export_chatgpt_package_zip(
 
         zf.writestr("verification_results.json", export_json_bytes(state))
         zf.writestr("chatgpt_verification_prompt.txt", "\n".join(prompt_lines))
+
+    return buf.getvalue()
+
+
+def export_combined_sheets_zip(
+    state: dict[str, Any],
+    jobs_root: Path,
+    selected_clip_ids: list[str] | None = None,
+    clips_per_sheet: int = 8,
+) -> bytes:
+    """Stitch clip frames into 3-frame-per-row contact sheets + QA prompt for Gemini/ChatGPT."""
+    session_id = state["sessionId"]
+    session_dir = jobs_root / session_id
+    selected_set = set(selected_clip_ids) if selected_clip_ids else None
+
+    clip_rows: list[tuple[str, dict[str, Any], np.ndarray]] = []
+    for cid in state.get("order", []):
+        if selected_set is not None and cid not in selected_set:
+            continue
+        rec = state["clips"].get(cid, {})
+        clip = rec.get("clip", {})
+        clip_dir = session_dir / "clips" / f"clip_{cid}"
+        frames = rec.get("frames", [])
+        if not frames:
+            continue
+
+        # Pick start, middle, end frames (up to 3)
+        if len(frames) >= 3:
+            picks = [frames[0], frames[len(frames) // 2], frames[-1]]
+        elif len(frames) == 2:
+            picks = [frames[0], frames[0], frames[1]]
+        else:
+            picks = [frames[0], frames[0], frames[0]]
+
+        tiles = []
+        target_h = 236
+        target_w = 420
+        for f in picks:
+            img = cv2.imread(str(clip_dir / f["filename"]))
+            if img is None:
+                img = np.zeros((target_h, target_w, 3), dtype=np.uint8)
+            else:
+                h, w = img.shape[:2]
+                target_h = max(1, int(round(h * (target_w / w))))
+                img = cv2.resize(img, (target_w, target_h), interpolation=cv2.INTER_AREA)
+            tiles.append(img)
+
+        norm_tiles = [cv2.resize(t, (target_w, target_h)) for t in tiles]
+        clip_rows.append((cid, clip, np.hstack(norm_tiles)))
+
+    if not clip_rows:
+        raise ValueError("No extracted clip frames available. Run VERIFY ALL CLIPS first.")
+
+    qa_lines = [
+        "You are a senior Video Hand-Action Annotation & Quality Assurance (QA) Specialist.",
+        "",
+        "### VISUAL INSPECTION PROTOCOL",
+        "- I have attached timestamped video contact sheets (`sheet_1.jpg`, `sheet_2.jpg`, ...) extracted directly from the video.",
+        "- Each row corresponds to one Clip ID and shows 3 chronological frames (start, middle, end) with `Clip N | HH:MM:SS.mmm` printed in the top-left of each frame.",
+        "- Treat these attached frames as the GROUND TRUTH. Verify wrist visibility (must be visible up to the wrist) and active interaction.",
+        "- Exclude passive/resting hands. Return clips with no valid hand action (`No valid action in the clip`).",
+        "",
+        "### OUTPUT FORMAT",
+        "1. 3-column Markdown table: | Clip Number | Timestamp | Description |",
+        "2. Hand Selection Check (Left Hand / Right Hand / Both Hands)",
+        "3. Return / No-Action Clips",
+        "",
+        "### CLIPS & RAW DESCRIPTIONS",
+    ]
+
+    for cid, clip, _ in clip_rows:
+        qa_lines.append(
+            f"Clip {cid} ({clip.get('start_ts')} - {clip.get('end_ts')}): "
+            f"Left='{clip.get('left_hand', '')}' | Right='{clip.get('right_hand', '')}' | "
+            f"Scene='{clip.get('scene', '')}'"
+        )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i in range(0, len(clip_rows), clips_per_sheet):
+            chunk = clip_rows[i : i + clips_per_sheet]
+            sheet_img = np.vstack([row_img for _, _, row_img in chunk])
+            ok, enc = cv2.imencode(".jpg", sheet_img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if ok:
+                zf.writestr(f"sheets/sheet_{i // clips_per_sheet + 1}.jpg", enc.tobytes())
+        zf.writestr("qa_prompt_for_gemini_chatgpt.txt", "\n".join(qa_lines))
 
     return buf.getvalue()
