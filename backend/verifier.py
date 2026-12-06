@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
@@ -349,18 +350,25 @@ async def verify_clip_with_gemini(
         parts.append({"inlineData": {"mimeType": mime, "data": b64}})
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={clean_key}"
+    res = None
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
-        res = await client.post(
-            url,
-            headers={"Content-Type": "application/json"},
-            json={
-                "contents": [{"parts": parts}],
-                "generationConfig": {"responseMimeType": "application/json"},
-            },
-        )
+        for attempt in range(3):
+            res = await client.post(
+                url,
+                headers={"Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {"responseMimeType": "application/json"},
+                },
+            )
+            if res.status_code != 429:
+                break
+            await asyncio.sleep(5 * (attempt + 1))
 
-    if res.status_code >= 400:
-        raise RuntimeError(f"Gemini API error ({res.status_code}): {res.text[:300]}")
+    if res is None or res.status_code >= 400:
+        code = res.status_code if res else 500
+        body = res.text[:300] if res else "No response"
+        raise RuntimeError(f"Gemini API error ({code}): {body}")
 
     raw_json = res.json()["candidates"][0]["content"]["parts"][0]["text"]
     parsed = json.loads(raw_json)
