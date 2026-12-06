@@ -207,23 +207,32 @@ def build_contact_sheet_opencv(
 def _extract_single_frame(
     ffmpeg_bin: str, valid_url: str, sec: float, out_path: Path
 ) -> None:
+    is_http = valid_url.startswith(("http://", "https://"))
     cmd = [
         ffmpeg_bin,
         "-y",
         "-hide_banner",
         "-loglevel",
         "error",
-        "-ss",
-        f"{sec:.3f}",
-        "-i",
-        valid_url,
-        "-frames:v",
-        "1",
-        "-q:v",
-        "2",
-        str(out_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    if is_http:
+        cmd.extend(
+            ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        )
+    cmd.extend(
+        [
+            "-ss",
+            f"{sec:.3f}",
+            "-i",
+            valid_url,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            str(out_path),
+        ]
+    )
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90 if is_http else 30)
     if proc.returncode != 0:
         err = (proc.stderr or "FFmpeg failed.").strip()
         if "403" in err:

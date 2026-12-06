@@ -9,6 +9,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from backend.verifier import (
     extract_clip_frames,
     verify_clip_with_gemini,
@@ -23,7 +25,46 @@ class BatchVerificationManager:
         self.jobs_root = jobs_root
         self._jobs: dict[str, dict[str, Any]] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self._download_locks: dict[str, asyncio.Lock] = {}
         self._lock = threading.Lock()
+
+    async def _ensure_local_video(self, session_id: str, video_url: str) -> str:
+        """Download remote proxy MP4 once per session so ffmpeg seeks locally in <0.1s."""
+        if not video_url.startswith(("http://", "https://")):
+            return video_url
+
+        session_dir = self.jobs_root / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        local_path = session_dir / "source_video.mp4"
+        lock = self._download_locks.setdefault(session_id, asyncio.Lock())
+
+        async with lock:
+            if local_path.is_file() and local_path.stat().st_size > 1024:
+                return str(local_path)
+
+            tmp_path = session_dir / "source_video.mp4.part"
+            max_bytes = 500 * 1024 * 1024  # 500 MB safety cap for ephemeral disk
+            try:
+                timeout = httpx.Timeout(120.0, connect=20.0)
+                async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+                    async with client.stream("GET", video_url) as resp:
+                        if resp.status_code != 200:
+                            return video_url
+                        total = 0
+                        with tmp_path.open("wb") as fh:
+                            async for chunk in resp.aiter_bytes(chunk_size=262_144):
+                                total += len(chunk)
+                                if total > max_bytes:
+                                    fh.close()
+                                    tmp_path.unlink(missing_ok=True)
+                                    return video_url
+                                fh.write(chunk)
+                if tmp_path.is_file() and tmp_path.stat().st_size > 1024:
+                    tmp_path.replace(local_path)
+                    return str(local_path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+            return video_url
 
     def _state_path(self, session_id: str) -> Path:
         return self.jobs_root / session_id / "verification_state.json"
@@ -97,9 +138,10 @@ class BatchVerificationManager:
             entry["error"] = ""
             self._save_state(session_id)
 
+            video_source = await self._ensure_local_video(session_id, video_url)
             extracted = await asyncio.to_thread(
                 extract_clip_frames,
-                video_url,
+                video_source,
                 clip,
                 clip_dir,
                 num_frames,

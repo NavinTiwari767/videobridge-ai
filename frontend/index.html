@@ -170,6 +170,21 @@
             </div>
           </div>
 
+          <!-- COPY-PASTE QA ANSWER BOX -->
+          <div id="qaSummaryBox" class="qa-summary-box hidden">
+            <div class="qa-summary-head">
+              <div>
+                <strong>Formatted QA Answers (Copy-Paste Ready)</strong>
+                <span class="muted" style="margin-left: 8px; font-size: 12px;">Live updates as clips verify</span>
+              </div>
+              <div class="btn-group">
+                <button id="copyQaAnswersBtn" class="btn btn-success" type="button">Copy All Answers</button>
+                <button id="copyCorrectionsOnlyBtn" class="btn btn-secondary" type="button">Copy Corrections Only</button>
+              </div>
+            </div>
+            <textarea id="qaAnswersTextarea" rows="10" readonly placeholder="Verified clip answers will appear here..."></textarea>
+          </div>
+
           <!-- VERIFICATION DASHBOARD & SIDE-BY-SIDE COMPARISON -->
           <div id="clipsContainer" class="clips-list"></div>
         </section>

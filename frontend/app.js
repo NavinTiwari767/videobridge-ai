@@ -42,6 +42,10 @@ const batchProgressText = document.getElementById("batchProgressText");
 const batchStatusBadge = document.getElementById("batchStatusBadge");
 const batchProgressFill = document.getElementById("batchProgressFill");
 const exportBar = document.getElementById("exportBar");
+const qaSummaryBox = document.getElementById("qaSummaryBox");
+const qaAnswersTextarea = document.getElementById("qaAnswersTextarea");
+const copyQaAnswersBtn = document.getElementById("copyQaAnswersBtn");
+const copyCorrectionsOnlyBtn = document.getElementById("copyCorrectionsOnlyBtn");
 const clipsContainer = document.getElementById("clipsContainer");
 
 const exportCsvBtn = document.getElementById("exportCsvBtn");
@@ -57,6 +61,73 @@ let activeFps = 30.0;
 let statusPoller = null;
 let batchPoller = null;
 let expandedClips = new Set();
+let lastRenderedState = null;
+
+function isUnusedHand(text) {
+  const t = (text || "").trim().toLowerCase();
+  return !t || ["none", "n/a", "na", "not used", "idle", "no action", "-"].includes(t);
+}
+
+function inferHandTag(leftText, rightText) {
+  const hasL = !isUnusedHand(leftText);
+  const hasR = !isUnusedHand(rightText);
+  if (hasL && hasR) return "Both Hands";
+  if (hasL) return "Left Hand";
+  if (hasR) return "Right Hand";
+  return "Return / Unclear";
+}
+
+function formatQaSummary(state, correctionsOnly = false) {
+  if (!state || !state.order || !state.order.length) return "";
+  const blocks = [];
+  for (const cid of state.order) {
+    const rec = state.clips[cid];
+    if (!rec) continue;
+    const clip = rec.clip || {};
+    const ver = rec.verification;
+    const header = `Clip ${cid} (${clip.start_ts || ""} - ${clip.end_ts || ""})`;
+
+    if (!ver) {
+      if (correctionsOnly) continue;
+      if (rec.status === "failed") {
+        blocks.push(`${header} — ⚠️ FAILED\nError: ${rec.error || "Unknown error"}`);
+      } else {
+        blocks.push(`${header} — ⏳ ${rec.status || "pending"}`);
+      }
+      continue;
+    }
+
+    const st = ver.overall_status;
+    if (correctionsOnly && st === "CORRECT") continue;
+
+    let tag = "✅ OK";
+    if (st === "INCORRECT") tag = "❌ WRONG";
+    else if (st === "PARTIALLY CORRECT") tag = "⚠️ PARTIAL";
+    else if (st === "NOT VISIBLE" || st === "CANNOT DETERMINE") tag = "🔁 RETURN";
+
+    const lh = (ver.left_hand?.corrected || ver.left_hand?.original || clip.left_hand || "").trim();
+    const rh = (ver.right_hand?.corrected || ver.right_hand?.original || clip.right_hand || "").trim();
+    const handSel = st === "NOT VISIBLE" || st === "CANNOT DETERMINE" ? "Return" : inferHandTag(lh, rh);
+
+    const lines = [`${header} — ${tag} | Hand: ${handSel}`];
+    if (st === "CORRECT") {
+      if (lh && !isUnusedHand(lh)) lines.push(`Left hand: ${lh}`);
+      if (rh && !isUnusedHand(rh)) lines.push(`Right hand: ${rh}`);
+    } else {
+      if (ver.corrected_description) {
+        lines.push(ver.corrected_description.trim());
+      } else {
+        if (lh && !isUnusedHand(lh)) lines.push(`Left hand: ${lh}`);
+        if (rh && !isUnusedHand(rh)) lines.push(`Right hand: ${rh}`);
+      }
+      if (ver.evidence_notes) {
+        lines.push(`Note: ${ver.evidence_notes.trim()}`);
+      }
+    }
+    blocks.push(lines.join("\n"));
+  }
+  return blocks.join("\n\n");
+}
 
 function setBanner(msg, type = "info") {
   statusBanner.textContent = msg;
@@ -199,10 +270,13 @@ async function revokeSession() {
 }
 
 function renderVerificationState(state) {
+  lastRenderedState = state;
   const total = state.total || 0;
   const done = (state.completed || 0) + (state.failed || 0);
   batchProgressBar.classList.toggle("hidden", total === 0);
   exportBar.classList.toggle("hidden", total === 0);
+  qaSummaryBox.classList.toggle("hidden", total === 0);
+  qaAnswersTextarea.value = formatQaSummary(state, false);
 
   batchProgressText.textContent = `${state.completed || 0} / ${total} completed (${state.failed || 0} failed)`;
   batchStatusBadge.textContent = state.batchStatus || "idle";
@@ -389,7 +463,7 @@ async function startBatch(clipIds = []) {
       clipIds,
       apiKey: openaiKeyInput.value.trim(),
       model: openaiModelSelect.value,
-      batchSize: 3,
+      batchSize: 1,
       numFrames: Number(framesPerClipInput.value) || 4,
     }),
   });
@@ -442,7 +516,7 @@ retryFailedBtn.addEventListener("click", async () => {
     body: JSON.stringify({
       apiKey: openaiKeyInput.value.trim(),
       model: openaiModelSelect.value,
-      batchSize: 3,
+      batchSize: 1,
       numFrames: Number(framesPerClipInput.value) || 4,
     }),
   });
@@ -454,6 +528,27 @@ exportCsvBtn.addEventListener("click", () => { window.location.href = `/api/sess
 exportJsonBtn.addEventListener("click", () => { window.location.href = `/api/sessions/${activeSessionId}/export/json`; });
 exportXlsxBtn.addEventListener("click", () => { window.location.href = `/api/sessions/${activeSessionId}/export/xlsx`; });
 exportPdfBtn.addEventListener("click", () => { window.location.href = `/api/sessions/${activeSessionId}/export/pdf`; });
+
+copyQaAnswersBtn.addEventListener("click", async () => {
+  const text = formatQaSummary(lastRenderedState, false);
+  if (!text) return;
+  await navigator.clipboard.writeText(text);
+  const orig = copyQaAnswersBtn.textContent;
+  copyQaAnswersBtn.textContent = "Copied!";
+  setTimeout(() => { copyQaAnswersBtn.textContent = orig; }, 1600);
+});
+
+copyCorrectionsOnlyBtn.addEventListener("click", async () => {
+  const text = formatQaSummary(lastRenderedState, true);
+  if (!text) {
+    setBanner("No corrections/returns found yet.", "info");
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+  const orig = copyCorrectionsOnlyBtn.textContent;
+  copyCorrectionsOnlyBtn.textContent = "Copied!";
+  setTimeout(() => { copyCorrectionsOnlyBtn.textContent = orig; }, 1600);
+});
 
 exportChatGptPkgBtn.addEventListener("click", async () => {
   if (!activeSessionId) return;
